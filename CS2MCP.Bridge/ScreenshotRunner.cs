@@ -83,6 +83,85 @@ namespace CS2MCP
             }
         }
 
+        /// <summary>
+        /// UI-less capture: renders Camera.main into a render target (the same path the
+        /// save-game preview uses), so the game UI is not in the image. When an info view
+        /// is given, it is switched on for the capture and the previous one is restored.
+        /// </summary>
+        public void CaptureClean(BridgeRequest request, Game.Tools.ToolSystem tools, Game.Prefabs.InfoviewPrefab view)
+        {
+            StartCoroutine(CleanRoutine(request, tools, view));
+        }
+
+        private IEnumerator CleanRoutine(BridgeRequest request, Game.Tools.ToolSystem tools, Game.Prefabs.InfoviewPrefab view)
+        {
+            Game.Prefabs.InfoviewPrefab previous = tools != null ? tools.infoview : null;
+            bool changed = tools != null && !ReferenceEquals(previous, view);
+            if (changed)
+            {
+                tools.infoview = view;
+                // Give the info view a few frames to apply its colors.
+                for (int i = 0; i < 10; i++)
+                {
+                    yield return null;
+                }
+            }
+            yield return new WaitForEndOfFrame();
+
+            int width = 1280;
+            if (request.TryGetInt("width", out int w) && w >= 64 && w <= 3840)
+            {
+                width = w;
+            }
+            int height = Mathf.Max(1, Mathf.RoundToInt((float)Screen.height * width / Mathf.Max(1, Screen.width)));
+
+            RenderTexture rt = null;
+            Texture2D tex = null;
+            RenderTexture previousActive = RenderTexture.active;
+            try
+            {
+                Camera cam = Camera.main;
+                if (cam == null)
+                {
+                    request.Complete(BridgeResponse.Error(503, "no main camera"));
+                    yield break;
+                }
+                rt = Game.UI.ScreenCaptureHelper.CreateRenderTarget("CS2MCP-Clean", width, height);
+                Game.UI.ScreenCaptureHelper.CaptureScreenshot(cam, rt, new Game.UI.Menu.MenuHelpers.SaveGamePreviewSettings());
+                RenderTexture.active = rt;
+                tex = new Texture2D(width, height, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                tex.Apply();
+                RenderTexture.active = previousActive;
+
+                byte[] png = ImageConversion.EncodeToPNG(tex);
+                request.Complete(png == null || png.Length == 0
+                    ? BridgeResponse.Error(500, "PNG encode failed")
+                    : BridgeResponse.Png(png));
+            }
+            catch (Exception e)
+            {
+                request.Complete(BridgeResponse.Error(500, $"clean screenshot failed: {e.GetType().Name}: {e.Message}"));
+            }
+            finally
+            {
+                RenderTexture.active = previousActive;
+                if (tex != null)
+                {
+                    Destroy(tex);
+                }
+                if (rt != null)
+                {
+                    rt.Release();
+                    Destroy(rt);
+                }
+                if (changed)
+                {
+                    tools.infoview = previous;
+                }
+            }
+        }
+
         private static Texture2D Downscale(Texture2D source, int targetWidth)
         {
             int targetHeight = Mathf.Max(1, Mathf.RoundToInt((float)source.height * targetWidth / source.width));
