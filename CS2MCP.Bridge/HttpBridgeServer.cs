@@ -182,6 +182,8 @@ namespace CS2MCP
                 || path.StartsWith("/sim/", StringComparison.Ordinal)
                 || path.EndsWith("/set", StringComparison.Ordinal)
                 || path == "/game/save"
+                || path == "/game/new"
+                || path == "/game/load"
                 || path == "/city/tiles/buy"
                 || path == "/transit/stops/place"
                 || path == "/transit/lines/create"

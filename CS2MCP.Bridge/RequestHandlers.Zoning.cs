@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using Game.Prefabs;
 using Game.Zones;
+using Game.Tools;
+using Game.Simulation;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
@@ -100,6 +102,27 @@ namespace CS2MCP
             });
         }
 
+        private bool TryFindAnyZonePrefab(out Entity entity, out PrefabBase prefab)
+        {
+            entity = Entity.Null;
+            prefab = null;
+            PrefabSystem prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
+            using (NativeArray<Entity> zones = ZonePrefabQuery.ToEntityArray(Allocator.Temp))
+            {
+                foreach (Entity e in zones)
+                {
+                    PrefabBase p = prefabSystem.GetPrefab<PrefabBase>(e);
+                    if (p != null)
+                    {
+                        entity = e;
+                        prefab = p;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private BridgeResponse ZoneArea(BridgeRequest request)
         {
             if (!TryGetCity(out _, out BridgeResponse error))
@@ -140,76 +163,55 @@ namespace CS2MCP
                 resolvedName = zonePrefab.name;
             }
 
-            float2 center = new float2(x, z);
-            int cellsChanged = 0;
-            int blocksTouched = 0;
-
-            using (NativeArray<Entity> blocks = ZoneBlockQuery.ToEntityArray(Allocator.Temp))
+            // Rectangle: explicit x1,z1,x2,z2, else the square around (x,z) with half-size radius.
+            float x1, z1, x2, z2;
+            if (request.TryGetFloat("x1", out float rx1) && request.TryGetFloat("z1", out float rz1)
+                && request.TryGetFloat("x2", out float rx2) && request.TryGetFloat("z2", out float rz2))
             {
-                foreach (Entity blockEntity in blocks)
-                {
-                    Block block = EntityManager.GetComponentData<Block>(blockEntity);
-                    float blockExtent = kCellSize * (math.cmax(block.m_Size) + 1) * 0.71f;
-                    if (math.distance(block.m_Position.xz, center) > radius + blockExtent)
-                    {
-                        continue;
-                    }
-
-                    DynamicBuffer<Cell> cells = EntityManager.GetBuffer<Cell>(blockEntity);
-                    bool blockChanged = false;
-                    for (int cellZ = 0; cellZ < block.m_Size.y; cellZ++)
-                    {
-                        for (int cellX = 0; cellX < block.m_Size.x; cellX++)
-                        {
-                            int index = cellZ * block.m_Size.x + cellX;
-                            if (index >= cells.Length)
-                            {
-                                continue;
-                            }
-                            Cell cell = cells[index];
-                            if ((cell.m_State & CellFlags.Visible) == 0
-                                || (cell.m_State & (CellFlags.Blocked | CellFlags.Overridden)) != 0)
-                            {
-                                continue;
-                            }
-                            if (cell.m_Zone.Equals(targetZone))
-                            {
-                                continue;
-                            }
-                            float3 cellPosition = ZoneUtils.GetCellPosition(block, new int2(cellX, cellZ));
-                            if (math.distance(cellPosition.xz, center) > radius)
-                            {
-                                continue;
-                            }
-                            cell.m_Zone = targetZone;
-                            cells[index] = cell;
-                            cellsChanged++;
-                            blockChanged = true;
-                        }
-                    }
-
-                    if (blockChanged)
-                    {
-                        blocksTouched++;
-                        if (!EntityManager.HasComponent<Game.Common.Updated>(blockEntity))
-                        {
-                            EntityManager.AddComponent<Game.Common.Updated>(blockEntity);
-                        }
-                    }
-                }
+                x1 = math.min(rx1, rx2); x2 = math.max(rx1, rx2);
+                z1 = math.min(rz1, rz2); z2 = math.max(rz1, rz2);
+            }
+            else
+            {
+                x1 = x - radius; x2 = x + radius; z1 = z - radius; z2 = z + radius;
+            }
+            if (x2 - x1 < kCellSize || z2 - z1 < kCellSize)
+            {
+                return BridgeResponse.Error(400, "rectangle too small (at least one 8m cell each way)");
             }
 
-            return BridgeResponse.Json(new
+            Entity prefabEntity;
+            PrefabBase prefab;
+            ZoningFlags flags = ZoningFlags.Marquee;
+            if (targetZone.Equals(ZoneType.None))
             {
-                zone = resolvedName,
-                center = new { x, z },
-                radius,
-                cellsChanged,
-                blocksTouched,
-                note = cellsChanged == 0
-                    ? "no zonable cells found in radius - zone cells only exist along roads (build a road first) and must be unoccupied"
-                    : "zoned; buildings will grow while the simulation runs if demand exists",
-            });
+                // Dezone still needs some zone prefab on the definition, like the game tool.
+                if (!TryFindAnyZonePrefab(out prefabEntity, out prefab))
+                {
+                    return BridgeResponse.Error(500, "no zone prefab found");
+                }
+                flags |= ZoningFlags.Dezone;
+            }
+            else
+            {
+                TryFindPrefabByName(ZonePrefabQuery, zoneName, out prefabEntity, out prefab);
+                flags |= ZoningFlags.Zone;
+            }
+            if (request.TryGetBool("overwrite", out bool overwrite) && overwrite)
+            {
+                flags |= ZoningFlags.Overwrite;
+            }
+
+            TerrainHeightData heights = World.GetOrCreateSystemManaged<Game.Simulation.TerrainSystem>().GetHeightData();
+            float3 P(float px, float pz) => new float3(px, TerrainUtils.SampleHeight(ref heights, new float3(px, 0f, pz)), pz);
+            var quad = new Colossal.Mathematics.Quad3(P(x1, z1), P(x2, z1), P(x2, z2), P(x1, z2));
+
+            var tool = World.GetOrCreateSystemManaged<BridgeToolSystem>();
+            if (!tool.TryQueueZone(prefabEntity, prefab, quad, flags, request))
+            {
+                return BridgeResponse.Error(409, "another build operation is in progress, retry shortly");
+            }
+            return null;
         }
     }
 }
