@@ -98,6 +98,18 @@ namespace CS2MCP
             bezier.a = start.Position;
             bezier.d = end.Position;
 
+            if (request.TryGetBool("dryRun", out bool dryRun) && dryRun)
+            {
+                return BridgeResponse.Json(new
+                {
+                    dryRun = true,
+                    prefab = prefab.name,
+                    start = new { x = start.Position.x, y = start.Position.y, z = start.Position.z },
+                    end = new { x = end.Position.x, y = end.Position.y, z = end.Position.z },
+                    length,
+                    note = "snapping preview only; nothing was built; game collision validation runs when applied",
+                });
+            }
             if (TransitToolsBusy(out error))
             {
                 return error;

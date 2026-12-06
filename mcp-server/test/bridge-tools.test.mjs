@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-test("zoning tools validate and forward rectangle, square and overwrite options", async (t) => {
+async function openBridge(t) {
   const requests = [];
   const server = http.createServer((request, response) => {
     requests.push({ method: request.method, url: new URL(request.url, "http://localhost") });
@@ -26,7 +26,11 @@ test("zoning tools validate and forward rectangle, square and overwrite options"
   const client = new Client({ name: "regression-tests", version: "1.0.0" });
   t.after(() => client.close());
   await client.connect(transport);
+  return { client, requests };
+}
 
+test("zoning tools validate and forward rectangle, square and overwrite options", async (t) => {
+  const { client, requests } = await openBridge(t);
   const rectangle = await client.callTool({ name: "cs2_zone_area", arguments: {
     zone: "Residential Low", x1: 0, z1: 8, x2: 32, z2: 40, overwrite: false,
   } });
@@ -55,4 +59,45 @@ test("zoning tools validate and forward rectangle, square and overwrite options"
   const zoning = tools.tools.find((tool) => tool.name === "cs2_zone_area");
   assert.match(zoning.description, /square/);
   assert.ok(!zoning.inputSchema.required.includes("x"));
+});
+
+test("PR 4 tools preserve POST mutations, GET diagnostics, encoding and dry runs", async (t) => {
+  const { client, requests } = await openBridge(t);
+  const call = async (name, args) => {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, JSON.stringify(result));
+    return requests.at(-1);
+  };
+  let request = await call("cs2_resource_tax", { resource: "Minerals", rate: -10 });
+  assert.equal(request.method, "POST");
+  assert.equal(request.url.searchParams.get("rate"), "-10");
+  const count = requests.length;
+  const invalid = await client.callTool({ name: "cs2_resource_tax", arguments: { rate: -10 } });
+  assert.equal(invalid.isError, true);
+  assert.equal(requests.length, count);
+
+  request = await call("cs2_create_route", { type: "airplane", cargo: true,
+    stops: [{ index: 1, version: 2 }, { index: 3, version: 4 }], name: "Airport + Cargo" });
+  assert.equal(request.method, "POST");
+  assert.equal(request.url.searchParams.get("name"), "Airport + Cargo");
+  assert.equal(request.url.searchParams.get("stops"), "1:2;3:4");
+
+  request = await call("cs2_connect_road", { prefab: "Small Road", x1: 0, z1: 0, x2: 80, z2: 0, dryRun: true });
+  assert.equal(request.method, "POST");
+  assert.equal(request.url.searchParams.get("dryRun"), "true");
+
+  request = await call("cs2_build_grid", { x0: 0, z0: 0, x1: 80, z1: 80, dx: 40, dz: 40,
+    minor: "Small Road", force: true, dryRun: true });
+  assert.equal(request.method, "POST");
+  assert.equal(request.url.searchParams.get("dryRun"), "true");
+  assert.equal(request.url.searchParams.get("force"), "true");
+  assert.equal((await call("cs2_grid_status", {})).method, "GET");
+  assert.equal((await call("cs2_tool_status", {})).method, "GET");
+  assert.equal((await call("cs2_specialized_area", { list: true })).method, "GET");
+
+  const tools = await client.listTools();
+  for (const name of ["cs2_popups", "cs2_wait_simulation", "cs2_zone_area", "cs2_build_grid",
+    "cs2_district_detail", "cs2_replace_net", "cs2_specialized_area", "cs2_create_route", "cs2_tool_status"]) {
+    assert.ok(tools.tools.some((tool) => tool.name === name), `Missing tool: ${name}`);
+  }
 });

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Colossal.Mathematics;
 using Game;
 using Game.City;
@@ -64,6 +65,13 @@ namespace CS2MCP
         private ToolBaseSystem m_PreviousTool;
         private Quad3 m_PendingZoneQuad;
         private ZoningFlags m_PendingZoningFlags;
+        private ZoneBlockChanges[] m_PendingZoneCells;
+
+        public sealed class ZoneBlockChanges
+        {
+            public Entity Block;
+            public readonly Dictionary<int, Game.Zones.ZoneType> Cells = new Dictionary<int, Game.Zones.ZoneType>();
+        }
 
         private CityConfigurationSystem m_CityConfigurationSystem;
 
@@ -210,10 +218,37 @@ namespace CS2MCP
             m_PendingPrefabEntity = zonePrefabEntity;
             m_PendingPrefab = zonePrefab;
             m_PendingZoneQuad = quad;
+            m_PendingZoneCells = null;
             m_PendingZoningFlags = flags;
             m_PendingRequest = request;
             Activate();
             return true;
+        }
+
+        /// <summary>Zones an exact cell mask through temporary blocks and ApplyZonesSystem.</summary>
+        public bool TryQueueZoneCells(Entity prefabEntity, PrefabBase prefab, ZoneBlockChanges[] blocks, BridgeRequest request)
+        {
+            if (m_Stage != Stage.Idle) return false;
+            m_PendingKind = OperationKind.Zone;
+            m_PendingPrefabEntity = prefabEntity;
+            m_PendingPrefab = prefab;
+            m_PendingZoneCells = blocks;
+            m_PendingRequest = request;
+            Activate();
+            return true;
+        }
+
+        [Preserve]
+        protected override void OnStopRunning()
+        {
+            if (m_Stage != Stage.Idle && m_ToolSystem.activeTool != this)
+            {
+                CompletePending(BridgeResponse.Error(409,
+                    "build operation interrupted by another tool; inspect the target before retrying"));
+                applyMode = ApplyMode.None;
+                Deactivate();
+            }
+            base.OnStopRunning();
         }
 
         private void Activate()
@@ -334,6 +369,11 @@ namespace CS2MCP
                         note = "committed this frame; verify via /city/roads or /screenshot",
                     });
                 case OperationKind.Zone:
+                    if (m_PendingZoneCells != null)
+                    {
+                        return BridgeResponse.Json(new { zoned = true, blocks = m_PendingZoneCells.Length,
+                            note = "selected unoccupied cells committed through ApplyZonesSystem" });
+                    }
                     return BridgeResponse.Json(new
                     {
                         zoned = true,
@@ -385,6 +425,7 @@ namespace CS2MCP
             m_PendingRequest = null;
             m_PendingPrefab = null;
             m_PendingPrefabEntity = Entity.Null;
+            m_PendingZoneCells = null;
             if (m_ToolSystem.activeTool == this)
             {
                 m_ToolSystem.activeTool = m_PreviousTool != null ? m_PreviousTool : m_DefaultToolSystem;
@@ -534,6 +575,11 @@ namespace CS2MCP
         /// </summary>
         private void CreateZoneDefinition()
         {
+            if (m_PendingZoneCells != null)
+            {
+                CreateZoneCellPreviews();
+                return;
+            }
             EntityCommandBuffer commandBuffer = m_ToolOutputBarrier.CreateCommandBuffer();
             Entity e = commandBuffer.CreateEntity();
             commandBuffer.AddComponent(e, new CreationDefinition
@@ -546,6 +592,44 @@ namespace CS2MCP
                 m_Flags = m_PendingZoningFlags,
             });
             commandBuffer.AddComponent(e, default(Updated));
+        }
+
+        // Mirrors GenerateZonesSystem.CreateBlocksJob: preserve the original cells,
+        // select only the requested mask in a Temp block, then let ApplyZonesSystem
+        // commit it. This retains occupied cells and exact grid exclusions.
+        private void CreateZoneCellPreviews()
+        {
+            // Preview entities must appear after the Clear phase, at the same
+            // barrier used by GenerateZonesSystem, rather than the tool output barrier.
+            EntityCommandBuffer commands = World.GetOrCreateSystemManaged<ModificationBarrier1>().CreateCommandBuffer();
+            foreach (ZoneBlockChanges change in m_PendingZoneCells)
+            {
+                Entity original = change.Block;
+                if (!EntityManager.Exists(original) || EntityManager.HasComponent<Deleted>(original)) continue;
+                PrefabRef prefab = EntityManager.GetComponentData<PrefabRef>(original);
+                var data = EntityManager.GetComponentData<ZoneBlockData>(prefab.m_Prefab);
+                Entity preview = commands.CreateEntity(data.m_Archetype);
+                commands.SetComponent(preview, prefab);
+                commands.SetComponent(preview, EntityManager.GetComponentData<Game.Zones.Block>(original));
+                commands.AddComponent(preview, new Temp { m_Original = original });
+                commands.AddComponent(original, default(Hidden));
+                commands.AddComponent(original, default(BatchesUpdated));
+                var source = EntityManager.GetBuffer<Game.Zones.Cell>(original, true);
+                var cells = commands.SetBuffer<Game.Zones.Cell>(preview);
+                for (int i = 0; i < source.Length; i++)
+                {
+                    var cell = source[i];
+                    cell.m_State &= ~Game.Zones.CellFlags.Selected;
+                    if (change.Cells.TryGetValue(i, out var zone)
+                        && (cell.m_State & Game.Zones.CellFlags.Visible) != 0
+                        && (cell.m_State & (Game.Zones.CellFlags.Occupied | Game.Zones.CellFlags.Blocked | Game.Zones.CellFlags.Overridden)) == 0)
+                    {
+                        cell.m_Zone = zone;
+                        cell.m_State |= Game.Zones.CellFlags.Selected;
+                    }
+                    cells.Add(cell);
+                }
+            }
         }
 
         /// <summary>

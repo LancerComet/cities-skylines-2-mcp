@@ -178,6 +178,7 @@ namespace CS2MCP
         /// </summary>
         public static bool IsMutatingPath(string path)
         {
+            if (path == "/build/grid/status" || path == "/build/tools/status" || path == "/build/specialized-area/list") return false;
             return path.StartsWith("/build/", StringComparison.Ordinal)
                 || path.StartsWith("/sim/", StringComparison.Ordinal)
                 || path.EndsWith("/set", StringComparison.Ordinal)
@@ -185,6 +186,8 @@ namespace CS2MCP
                 || path == "/ui/popups/dismiss"
                 || path == "/game/new"
                 || path == "/game/load"
+                || path == "/city/taxes/resource"
+                || path == "/transit/routes/create"
                 || path == "/city/tiles/buy"
                 || path == "/transit/stops/place"
                 || path == "/transit/lines/create"
@@ -316,10 +319,15 @@ namespace CS2MCP
                 int equals = pair.IndexOf('=');
                 string key = equals < 0 ? pair : pair.Substring(0, equals);
                 string value = equals < 0 ? "" : pair.Substring(equals + 1);
-                // Form-style encoding ('+' = space, as produced by URLSearchParams) must be
-                // decoded too, otherwise "Medium Road" arrives as "Medium+Road".
-                request.Query[Uri.UnescapeDataString(key.Replace('+', ' '))] = Uri.UnescapeDataString(value.Replace('+', ' '));
+                request.Query[DecodeQueryComponent(key)] = DecodeQueryComponent(value);
             }
+        }
+
+        // Form encoding: '+' is a space. URLSearchParams sends spaces as '+' and a
+        // literal '+' as %2B, but Uri.UnescapeDataString leaves '+' as it is.
+        private static string DecodeQueryComponent(string component)
+        {
+            return Uri.UnescapeDataString(component.Replace('+', ' '));
         }
 
         private static void WriteResponse(NetworkStream stream, BridgeResponse response)

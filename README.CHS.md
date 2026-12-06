@@ -139,16 +139,31 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_zone_area` / `cs2_list_zones` | 矩形划区与区划类型（`None` 清除） |
 | `cs2_demolish` | 拆除建筑/路段/树木/地区（推土机管线） |
 | `cs2_list_buildings` / `cs2_list_roads` / `cs2_list_objects` | 实体清单（ID、坐标） |
+| `cs2_build_grid` / `cs2_grid_status` / `cs2_cancel_grid` | 后台分段建造路网，支持分级道路、排除圈、水面桥接及划区；可预览、查询与取消 |
+| `cs2_tool_status` | 当前建造工具、待处理阶段和看门狗恢复次数 |
+| `cs2_replace_net` | 同类型道路或轨道批量替换，支持预览与逐段校验 |
+| `cs2_specialized_area` | 列出、放置和重绘专门工业区及其开采建筑 |
+| `cs2_district_detail` / `cs2_reshape_district` / `cs2_rename_district` / `cs2_delete_district` | 查看、重绘、重命名和删除地区 |
 
 `cs2_zone_area` 可传入矩形四角坐标（`x1`、`z1`、`x2`、`z2`），或中心点（`x`、`z`）
 与 `radius`（方形半边长，默认 32 米）。中心点模式选取方形，不是圆形。
 默认覆盖已有区划；`overwrite=false` 仅填充未划区格子。`zone="None"` 始终清除已有区划。
+
+网格自动划区通过游戏的临时区块和应用流程完成，保留已占用格子与排除圈。
+状态中的 `cellsSubmitted` 表示提交的格子修改数，不代表建筑已经生长。
+切换城市后，旧网格任务会失败；建路结果不明确时不会自动重试，应先查看现场。
+`cs2_connect_road dryRun=true` 仅预览吸附结果，不实际建路。
+
+回归检查：在 `mcp-server` 目录执行 `npm test`；在仓库根目录执行
+`pwsh -File tests/bridge-regressions.ps1` 检查网格规划，无需启动游戏。
 
 **财政与政策**
 
 | 工具 | 说明 |
 |---|---|
 | `cs2_get_taxes` / `cs2_set_tax` | 四大区类税率（钳制在游戏允许范围） |
+| `cs2_resource_tax` | 读取或设置单种资源的工业税率 |
+| `cs2_production` / `cs2_resources` | 资源产量、消耗和余额，以及自然资源分布与富集区域 |
 | `cs2_policies` / `cs2_set_policy` | 城市政策（含本地化名称） |
 | `cs2_service_budgets` / `cs2_set_service_budget` | 服务预算滑条 50-150% |
 | `cs2_get_fees` / `cs2_set_fee` | 水电/医疗/教育等服务收费 |
@@ -167,6 +182,7 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_create_transit_line` | 经由有序站点（站点 ID、车站建筑或吸附到站点的坐标）通过路线工具管线建线；等待游戏寻路完成，不可达的路段会被拒绝 |
 | `cs2_list_transit_lines` | 线路及交通面板上的数字（站数、车辆数、车上乘客、使用率、长度、时刻），可选每站候车人数 |
 | `cs2_delete_transit_line` | 与游戏自带删除按钮完全一致地删除线路 |
+| `cs2_create_route` | 创建客运航线，或飞机、火车、船舶的货运路线 |
 | `cs2_line_policies` / `cs2_set_line_policy` | 线路政策（票价、车辆数等），按线路面板的方式设置 |
 | `cs2_line_vehicles` / `cs2_set_line_vehicles` | 线路可用车型及载客量，并像线路面板的车辆选择那样指定新车所用车型 |
 
