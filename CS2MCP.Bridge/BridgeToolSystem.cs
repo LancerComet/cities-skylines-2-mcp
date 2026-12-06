@@ -43,6 +43,7 @@ namespace CS2MCP
             Upgrade,
             Area,
             NodeUpgrade,
+            Zone,
         }
 
         private Stage m_Stage = Stage.Idle;
@@ -61,6 +62,8 @@ namespace CS2MCP
         private quaternion m_PendingRotation;
         private BridgeRequest m_PendingRequest;
         private ToolBaseSystem m_PreviousTool;
+        private Quad3 m_PendingZoneQuad;
+        private ZoningFlags m_PendingZoningFlags;
 
         private CityConfigurationSystem m_CityConfigurationSystem;
 
@@ -191,9 +194,32 @@ namespace CS2MCP
             return true;
         }
 
+        /// <summary>
+        /// Must be called on the simulation thread. Zones a rectangle the way the
+        /// game's zone tool does in marquee mode (CreationDefinition + Zoning), so
+        /// the game's own systems regenerate the block cells and vacant lots and
+        /// buildings actually grow. Writing Cell.m_Zone directly skips that.
+        /// </summary>
+        public bool TryQueueZone(Entity zonePrefabEntity, PrefabBase zonePrefab, Quad3 quad, ZoningFlags flags, BridgeRequest request)
+        {
+            if (m_Stage != Stage.Idle)
+            {
+                return false;
+            }
+            m_PendingKind = OperationKind.Zone;
+            m_PendingPrefabEntity = zonePrefabEntity;
+            m_PendingPrefab = zonePrefab;
+            m_PendingZoneQuad = quad;
+            m_PendingZoningFlags = flags;
+            m_PendingRequest = request;
+            Activate();
+            return true;
+        }
+
         private void Activate()
         {
             m_Stage = Stage.CreateDefinitions;
+            requireZones = m_PendingKind == OperationKind.Zone;
             m_PreviousTool = m_ToolSystem.activeTool;
             m_ToolSystem.activeTool = this;
         }
@@ -226,6 +252,9 @@ namespace CS2MCP
                                 break;
                             case OperationKind.NodeUpgrade:
                                 CreateNodeUpgradeDefinition();
+                                break;
+                            case OperationKind.Zone:
+                                CreateZoneDefinition();
                                 break;
                         }
                         m_Stage = Stage.Apply;
@@ -304,6 +333,21 @@ namespace CS2MCP
                         end = new { x = m_PendingEnd.x, z = m_PendingEnd.z },
                         note = "committed this frame; verify via /city/roads or /screenshot",
                     });
+                case OperationKind.Zone:
+                    return BridgeResponse.Json(new
+                    {
+                        zoned = true,
+                        zone = m_PendingPrefab != null ? m_PendingPrefab.name : null,
+                        dezone = (m_PendingZoningFlags & ZoningFlags.Dezone) != 0,
+                        corners = new[]
+                        {
+                            new { x = m_PendingZoneQuad.a.x, z = m_PendingZoneQuad.a.z },
+                            new { x = m_PendingZoneQuad.b.x, z = m_PendingZoneQuad.b.z },
+                            new { x = m_PendingZoneQuad.c.x, z = m_PendingZoneQuad.c.z },
+                            new { x = m_PendingZoneQuad.d.x, z = m_PendingZoneQuad.d.z },
+                        },
+                        note = "zoned via the game's zone tool pipeline (marquee); check /city/zoning/cells",
+                    });
                 case OperationKind.Area:
                     return BridgeResponse.Json(new
                     {
@@ -337,6 +381,7 @@ namespace CS2MCP
         private void Deactivate()
         {
             m_Stage = Stage.Idle;
+            requireZones = false;
             m_PendingRequest = null;
             m_PendingPrefab = null;
             m_PendingPrefabEntity = Entity.Null;
@@ -481,6 +526,26 @@ namespace CS2MCP
                 m_Flags = flags,
                 m_ParentMesh = -1,
             };
+        }
+
+        /// <summary>
+        /// Creates a zoning definition (CreationDefinition + Zoning quad), the same
+        /// entity the game's zone tool emits in marquee mode.
+        /// </summary>
+        private void CreateZoneDefinition()
+        {
+            EntityCommandBuffer commandBuffer = m_ToolOutputBarrier.CreateCommandBuffer();
+            Entity e = commandBuffer.CreateEntity();
+            commandBuffer.AddComponent(e, new CreationDefinition
+            {
+                m_Prefab = m_PendingPrefabEntity,
+            });
+            commandBuffer.AddComponent(e, new Zoning
+            {
+                m_Position = m_PendingZoneQuad,
+                m_Flags = m_PendingZoningFlags,
+            });
+            commandBuffer.AddComponent(e, default(Updated));
         }
 
         /// <summary>

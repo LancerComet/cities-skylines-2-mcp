@@ -183,6 +183,8 @@ namespace CS2MCP
                 || path.EndsWith("/set", StringComparison.Ordinal)
                 || path == "/game/save"
                 || path == "/ui/popups/dismiss"
+                || path == "/game/new"
+                || path == "/game/load"
                 || path == "/city/tiles/buy"
                 || path == "/transit/stops/place"
                 || path == "/transit/lines/create"

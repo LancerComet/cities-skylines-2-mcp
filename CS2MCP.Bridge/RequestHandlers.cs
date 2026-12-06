@@ -133,6 +133,16 @@ namespace CS2MCP
                     return SetPopups(request);
                 case "/game/save":
                     return SaveGame(request);
+                case "/game/maps":
+                    return ListMaps();
+                case "/game/saves":
+                    return ListGameSaves();
+                case "/game/themes":
+                    return ListThemes();
+                case "/game/new":
+                    return NewGame(request);
+                case "/game/load":
+                    return LoadGameSave(request);
                 case "/city/tiles":
                     return GetTilesInfo();
                 case "/districts":
@@ -143,6 +153,12 @@ namespace CS2MCP
                     return GetDistrictPolicies(request);
                 case "/district/policies/set":
                     return SetDistrictPolicy(request);
+                case "/city/zoning/cells":
+                    return GetZoneCells(request);
+                case "/city/mapdata":
+                    return GetMapData();
+                case "/infoviews":
+                    return ListInfoviews();
                 case "/screenshot":
                     return Screenshot(request);
                 case "/transit/stops":
@@ -372,6 +388,18 @@ namespace CS2MCP
         /// </summary>
         private BridgeResponse Screenshot(BridgeRequest request)
         {
+            request.TryGetBool("clean", out bool clean);
+            bool hasView = request.Query.TryGetValue("view", out string view);
+            if (clean || hasView)
+            {
+                if (!TryResolveView(view, out Game.Prefabs.InfoviewPrefab prefab, out BridgeResponse viewError))
+                {
+                    return viewError;
+                }
+                Game.Tools.ToolSystem tools = World.GetExistingSystemManaged<Game.Tools.ToolSystem>();
+                ScreenshotRunner.Ensure().CaptureClean(request, tools, prefab);
+                return null;
+            }
             ScreenshotRunner.Ensure().Capture(request);
             return null;
         }
