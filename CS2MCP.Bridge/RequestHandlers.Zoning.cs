@@ -12,9 +12,8 @@ namespace CS2MCP
 {
     /// <summary>
     /// Zoning endpoints. Zone cells live in a Cell buffer on Block entities
-    /// (blocks are auto-created along roads). Painting = rewriting Cell.m_Zone
-    /// for matching cells and marking the block Updated so the game's zone and
-    /// spawning systems react - same net effect as the zone tool's apply job.
+    /// (blocks are auto-created along roads). Painting uses the game's zone tool
+    /// pipeline so vacant lots are rebuilt and zoned buildings can grow.
     /// </summary>
     public sealed partial class RequestHandlers
     {
@@ -134,45 +133,58 @@ namespace CS2MCP
             {
                 return BridgeResponse.Error(400, "provide ?zone=<name from /zones, or 'None' to dezone>");
             }
-            if (!request.TryGetFloat("x", out float x) || !request.TryGetFloat("z", out float z))
+            bool dezone = string.Equals(zoneName, "None", StringComparison.OrdinalIgnoreCase);
+            Entity prefabEntity;
+            PrefabBase prefab;
+            if (dezone)
             {
-                return BridgeResponse.Error(400, "provide ?x=&z= center coordinates");
-            }
-            float radius = request.TryGetFloat("radius", out float rawRadius)
-                ? math.clamp(rawRadius, kCellSize, 200f)
-                : 32f;
-
-            ZoneType targetZone;
-            string resolvedName;
-            if (string.Equals(zoneName, "None", StringComparison.OrdinalIgnoreCase))
-            {
-                targetZone = ZoneType.None;
-                resolvedName = "None";
+                if (!TryFindAnyZonePrefab(out prefabEntity, out prefab))
+                {
+                    return BridgeResponse.Error(500, "no zone prefab found");
+                }
             }
             else
             {
-                if (!TryFindPrefabByName(ZonePrefabQuery, zoneName, out Entity zonePrefabEntity, out PrefabBase zonePrefab))
+                if (!TryFindPrefabByName(ZonePrefabQuery, zoneName, out prefabEntity, out prefab))
                 {
                     return BridgeResponse.Error(404, $"unknown zone '{zoneName}'; list via /zones");
                 }
-                if (IsLocked(zonePrefabEntity) && !IsForced(request))
+                if (IsLocked(prefabEntity) && !IsForced(request))
                 {
-                    return BridgeResponse.Error(409, $"zone '{zonePrefab.name}' is locked (milestone not reached); pass force=true to zone anyway");
+                    return BridgeResponse.Error(409, $"zone '{prefab.name}' is locked (milestone not reached); pass force=true to zone anyway");
                 }
-                targetZone = EntityManager.GetComponentData<ZoneData>(zonePrefabEntity).m_ZoneType;
-                resolvedName = zonePrefab.name;
             }
 
-            // Rectangle: explicit x1,z1,x2,z2, else the square around (x,z) with half-size radius.
             float x1, z1, x2, z2;
-            if (request.TryGetFloat("x1", out float rx1) && request.TryGetFloat("z1", out float rz1)
-                && request.TryGetFloat("x2", out float rx2) && request.TryGetFloat("z2", out float rz2))
+            bool rectangle = request.Query.ContainsKey("x1") || request.Query.ContainsKey("z1")
+                || request.Query.ContainsKey("x2") || request.Query.ContainsKey("z2");
+            if (rectangle)
             {
+                if (!request.TryGetFloat("x1", out float rx1) || !request.TryGetFloat("z1", out float rz1)
+                    || !request.TryGetFloat("x2", out float rx2) || !request.TryGetFloat("z2", out float rz2)
+                    || !math.isfinite(rx1) || !math.isfinite(rz1) || !math.isfinite(rx2) || !math.isfinite(rz2))
+                {
+                    return BridgeResponse.Error(400, "provide all four finite rectangle coordinates: x1, z1, x2, z2");
+                }
                 x1 = math.min(rx1, rx2); x2 = math.max(rx1, rx2);
                 z1 = math.min(rz1, rz2); z2 = math.max(rz1, rz2);
             }
             else
             {
+                if (!request.TryGetFloat("x", out float x) || !request.TryGetFloat("z", out float z)
+                    || !math.isfinite(x) || !math.isfinite(z))
+                {
+                    return BridgeResponse.Error(400, "provide x/z center coordinates or x1/z1/x2/z2 rectangle corners");
+                }
+                float radius = 32f;
+                if (request.Query.ContainsKey("radius"))
+                {
+                    if (!request.TryGetFloat("radius", out radius) || !math.isfinite(radius))
+                    {
+                        return BridgeResponse.Error(400, "radius must be a finite square half-size in meters");
+                    }
+                    radius = math.clamp(radius, kCellSize, 200f);
+                }
                 x1 = x - radius; x2 = x + radius; z1 = z - radius; z2 = z + radius;
             }
             if (x2 - x1 < kCellSize || z2 - z1 < kCellSize)
@@ -180,24 +192,16 @@ namespace CS2MCP
                 return BridgeResponse.Error(400, "rectangle too small (at least one 8m cell each way)");
             }
 
-            Entity prefabEntity;
-            PrefabBase prefab;
             ZoningFlags flags = ZoningFlags.Marquee;
-            if (targetZone.Equals(ZoneType.None))
+            flags |= dezone ? ZoningFlags.Dezone : ZoningFlags.Zone;
+            bool overwrite = true;
+            if (request.Query.ContainsKey("overwrite") && !request.TryGetBool("overwrite", out overwrite))
             {
-                // Dezone still needs some zone prefab on the definition, like the game tool.
-                if (!TryFindAnyZonePrefab(out prefabEntity, out prefab))
-                {
-                    return BridgeResponse.Error(500, "no zone prefab found");
-                }
-                flags |= ZoningFlags.Dezone;
+                return BridgeResponse.Error(400, "overwrite must be true or false");
             }
-            else
-            {
-                TryFindPrefabByName(ZonePrefabQuery, zoneName, out prefabEntity, out prefab);
-                flags |= ZoningFlags.Zone;
-            }
-            if (request.TryGetBool("overwrite", out bool overwrite) && overwrite)
+            // Dezoning must overwrite existing cells, just like the game's erase tool.
+            // Painting preserves the bridge's original repaint behavior by default.
+            if (dezone || overwrite)
             {
                 flags |= ZoningFlags.Overwrite;
             }

@@ -136,9 +136,14 @@ Start the game, load a save, then ask Claude: "How are my city's finances?", "Zo
 | `cs2_place_shoreline` | Place a harbor, pump or other shoreline building on the water's edge, snapped like the game's placement tool |
 | `cs2_place_roadside` | Place a station, depot or service building flush against a road segment, facing it |
 | `cs2_buildings_near` | Buildings around a point with kind, footprint and facing, to find free spots or what to clear |
-| `cs2_zone_area` / `cs2_list_zones` | Paint zoning (`None` to clear) and list zone types |
+| `cs2_zone_area` / `cs2_list_zones` | Paint rectangular zoning (`None` to clear) and list zone types |
 | `cs2_demolish` | Demolish buildings/segments/trees/districts (bulldozer pipeline) |
 | `cs2_list_buildings` / `cs2_list_roads` / `cs2_list_objects` | Entity listings (ids, coordinates) |
+
+`cs2_zone_area` accepts either all four rectangle coordinates (`x1`, `z1`, `x2`, `z2`),
+or a center (`x`, `z`) and `radius` (square half-size, default 32 m). The center mode
+selects a square, not a circle. Existing zoning is replaced by default; use
+`overwrite=false` to paint only unzoned cells. `zone="None"` always clears existing zoning.
 
 **Finance & policy**
 

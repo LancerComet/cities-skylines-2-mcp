@@ -10,6 +10,7 @@ import "dotenv/config";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { waitForSimulation } from "./simulation-wait.js";
 
 const BRIDGE_URL = (process.env.CS2_BRIDGE_URL ?? "http://127.0.0.1:8642").replace(/\/+$/, "");
 const BRIDGE_TOKEN = process.env.CS2MCP_TOKEN?.trim() ?? "";
@@ -22,7 +23,7 @@ function isMutatingPath(path: string): boolean {
     path.startsWith("/build/") ||
     path.startsWith("/sim/") ||
     path.endsWith("/set") ||
-    ["/game/save", "/ui/popups/dismiss", "/city/tiles/buy", "/transit/stops/place", "/transit/lines/create", "/transit/lines/delete"].includes(path)
+    ["/game/save", "/game/new", "/game/load", "/ui/popups/dismiss", "/city/tiles/buy", "/transit/stops/place", "/transit/lines/create", "/transit/lines/delete"].includes(path)
   );
 }
 
@@ -513,19 +514,37 @@ server.registerTool(
   {
     title: "Zone an area",
     description:
-      "Paint zoning on all zonable cells within a radius around a point. Zone cells only exist " +
+      "Paint zoning in a rectangle (x1/z1/x2/z2), or a square centered at x/z with half-size radius. " +
+      "The center mode selects a square, not a circle. Zone cells only exist " +
       "along roads (build a road first). Pass zone='None' to remove zoning. Buildings grow on zoned " +
       "cells while the simulation runs, driven by RCI demand (check cs2_demand).",
     inputSchema: {
       zone: z.string().describe("Exact zone name from cs2_list_zones, or 'None' to dezone"),
-      x: z.number().describe("Center X (meters)"),
-      z: z.number().describe("Center Z (meters)"),
-      radius: z.number().min(8).max(200).optional().describe("Radius in meters (default 32)"),
+      x: z.number().optional().describe("Square center X (with z, unless rectangle corners provided)"),
+      z: z.number().optional().describe("Square center Z (with x, unless rectangle corners provided)"),
+      radius: z.number().min(8).max(200).optional().describe("Square half-size in meters (default 32)"),
+      x1: z.number().optional().describe("Rectangle first corner X (requires z1/x2/z2)"),
+      z1: z.number().optional().describe("Rectangle first corner Z"),
+      x2: z.number().optional().describe("Rectangle opposite corner X"),
+      z2: z.number().optional().describe("Rectangle opposite corner Z"),
+      overwrite: z.boolean().optional().describe("Replace existing zoning (default true); false paints only unzoned cells"),
       force: z.boolean().optional().describe("Zone even if the zone type is milestone-locked"),
     },
   },
-  async ({ zone, x, z: zCoord, radius, force }) => {
-    const params = new URLSearchParams({ zone, x: String(x), z: String(zCoord) });
+  async ({ zone, x, z: zCoord, radius, x1, z1, x2, z2, overwrite, force }) => {
+    const corners = [x1, z1, x2, z2];
+    const rectangle = corners.some((value) => value !== undefined);
+    if (rectangle ? corners.some((value) => value === undefined) : x === undefined || zCoord === undefined) {
+      return errorResult(new Error("provide x/z center coordinates or all four rectangle coordinates x1/z1/x2/z2"));
+    }
+    const params = new URLSearchParams({ zone });
+    if (x !== undefined) params.set("x", String(x));
+    if (zCoord !== undefined) params.set("z", String(zCoord));
+    if (x1 !== undefined) params.set("x1", String(x1));
+    if (z1 !== undefined) params.set("z1", String(z1));
+    if (x2 !== undefined) params.set("x2", String(x2));
+    if (z2 !== undefined) params.set("z2", String(z2));
+    if (overwrite !== undefined) params.set("overwrite", String(overwrite));
     if (radius !== undefined) params.set("radius", String(radius));
     if (force) params.set("force", "true");
     try {
@@ -1749,24 +1768,8 @@ server.registerTool(
     },
   },
   async ({ maxSeconds }) => {
-    const deadline = Date.now() + (maxSeconds ?? 50) * 1000;
     try {
-      let state: any = await bridgeJson("/state");
-      while (Date.now() < deadline) {
-        const sim = state?.simulation;
-        if (!sim || sim.paused || sim.forcedPause === "popup") break;
-        await new Promise((r) => setTimeout(r, 2000));
-        state = await bridgeJson("/state");
-      }
-      const overview = await bridgeJson("/city/overview").catch(() => null);
-      const sim = state?.simulation;
-      return jsonResult({
-        finishedWaiting: Boolean(sim?.paused),
-        stillRunning: Boolean(sim && !sim.paused),
-        state,
-        overview,
-        note: sim && !sim.paused ? "still running: call cs2_wait_simulation again or do other read-only checks" : undefined,
-      });
+      return jsonResult(await waitForSimulation(maxSeconds ?? 50, bridgeJson));
     } catch (err) {
       return errorResult(err);
     }

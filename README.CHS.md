@@ -136,9 +136,13 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_place_shoreline` | 在水岸放置港口、水泵等临水建筑，按游戏放置工具的方式吸附 |
 | `cs2_place_roadside` | 把车站、车库或服务建筑紧贴路段放置并朝向道路 |
 | `cs2_buildings_near` | 某点周围的建筑（类型、占地、朝向），用于找空位或确定要清理的对象 |
-| `cs2_zone_area` / `cs2_list_zones` | 划区与区划类型（`None` 清除） |
+| `cs2_zone_area` / `cs2_list_zones` | 矩形划区与区划类型（`None` 清除） |
 | `cs2_demolish` | 拆除建筑/路段/树木/地区（推土机管线） |
 | `cs2_list_buildings` / `cs2_list_roads` / `cs2_list_objects` | 实体清单（ID、坐标） |
+
+`cs2_zone_area` 可传入矩形四角坐标（`x1`、`z1`、`x2`、`z2`），或中心点（`x`、`z`）
+与 `radius`（方形半边长，默认 32 米）。中心点模式选取方形，不是圆形。
+默认覆盖已有区划；`overwrite=false` 仅填充未划区格子。`zone="None"` 始终清除已有区划。
 
 **财政与政策**
 

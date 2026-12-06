@@ -95,8 +95,13 @@ namespace CS2MCP
             object milestoneBinding = GetPrivateField(milestoneUi, "m_UnlockedMilestoneBinding");
             if (GetProp(milestoneBinding, "value") is Entity pending && pending != Entity.Null)
             {
-                milestoneBinding.GetType().GetMethod("Update", new[] { typeof(Entity) })
-                    ?.Invoke(milestoneBinding, new object[] { Entity.Null });
+                // The close handler also updates victory/population-goal state and bindings.
+                MethodInfo close = typeof(MilestoneUISystem).GetMethod("ClearUnlockedMilestone", kPrivate);
+                if (close == null)
+                {
+                    throw new MissingMethodException("MilestoneUISystem.ClearUnlockedMilestone");
+                }
+                close.Invoke(milestoneUi, null);
                 dismissed++;
             }
 
