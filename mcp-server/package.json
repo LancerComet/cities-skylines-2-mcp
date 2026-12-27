@@ -1,7 +1,7 @@
 {
   "name": "cs2-mcp",
   "version": "0.8.0",
-  "description": "MCP server for Cities: Skylines II - bridges Claude to the CS2MCP in-game mod",
+  "description": "MCP server for Cities: Skylines II - connects MCP clients to the CS2MCP in-game mod",
   "type": "module",
   "main": "dist/index.js",
   "bin": {

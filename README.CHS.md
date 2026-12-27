@@ -1,13 +1,13 @@
 # CS2MCP — Cities: Skylines II 的 MCP 服务器
 
-[English](README.md) | **简体中文**
+[English](README.md) | 简体中文 | [正體中文](README.CHT.md) | [日本語](README.JPN.md)
 
-让 Claude 等 MCP 客户端**完全操作**正在运行的《城市：天际线 2》：读取城市数据、控制相机与截图、建设道路建筑、划区、管理财政政策、控制模拟时间。
+CS2MCP 由一个 MCP 服务器和一个游戏内 Mod 组成，供 MCP 客户端与正在运行的《城市：天际线 2》交互。提供的工具包括读取城市数据、控制相机、截图、建设道路与建筑、划区、管理财政与政策，以及控制模拟时间。
 
 ## 架构
 
 ```
-Claude Code / Claude Desktop（任意 MCP 客户端）
+MCP 客户端
       │  MCP (stdio)
       ▼
 cs2-mcp  (mcp-server/，Node.js 进程)
@@ -19,8 +19,8 @@ CS2MCP 桥接 Mod  (CS2MCP.Bridge/，游戏进程内)
 Cities: Skylines II
 ```
 
-- **游戏内 Mod**（C#）：在游戏进程里用 `TcpListener` 起一个仅监听 127.0.0.1 的极简 HTTP 服务。请求由监听线程排队，在注册于 `SystemUpdatePhase.UIUpdate` 的 ECS System 中于模拟主线程执行（暂停时也可用）。建设操作通过自定义 `ToolBaseSystem` 走游戏原生的定义/校验/提交管线，拆除走推土机管线——不做任何绕过游戏校验的直接实体修改。
-- **MCP Server**（TypeScript）：把 MCP 工具调用翻译为对桥接 Mod 的 HTTP 请求，stdio 传输。
+- 游戏内 Mod（C#）：在游戏进程里用 `TcpListener` 起一个仅监听 127.0.0.1 的极简 HTTP 服务。请求由监听线程排队，在注册于 `SystemUpdatePhase.UIUpdate` 的 ECS System 中于模拟主线程执行（暂停时也可用）。建设操作通过自定义 `ToolBaseSystem` 走游戏原生的定义/校验/提交管线，拆除走推土机管线——不做任何绕过游戏校验的直接实体修改。
+- MCP Server（TypeScript）：把 MCP 工具调用翻译为对桥接 Mod 的 HTTP 请求，stdio 传输。
 
 ## 环境要求
 
@@ -47,7 +47,7 @@ Mod 会部署到 `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines 
 编译 Mod 需要引用游戏目录下的程序集。查找顺序（先命中先用）：
 
 1. 命令行参数：`dotnet build -p:GamePath="X:\...\Cities Skylines II"`
-2. 环境变量 **`CS2_PATH`**
+2. 环境变量 `CS2_PATH`
 3. 环境变量 `CSII_INSTALLATIONPATH`（官方 Modding 工具链设置）
 4. 常见 Steam 库位置自动探测（`C:\Program Files (x86)\Steam`、各盘符 `Steam` / `SteamLibrary`）
 
@@ -65,18 +65,12 @@ MCP server 通过 [dotenv](https://github.com/motdotla/dotenv) 读取 `mcp-serve
 |---|---|---|---|
 | `CS2_BRIDGE_URL` | MCP server | `http://127.0.0.1:8642` | 桥接 Mod 的地址 |
 | `CS2MCP_PORT` | 游戏进程 | `8642` | 桥接 Mod 的监听端口（改它需同步改 `CS2_BRIDGE_URL`） |
-| `CS2MCP_TOKEN` | 游戏进程**与** MCP server | *（未设置）* | 可选共享密钥，以 `X-CS2MCP-Token` 请求头发送；给游戏进程设置后，除 `/ping` 外所有路由都要求携带。此外无论是否设置，带 `Origin` 头或 `Host` 非回环地址的请求一律拒绝，改变状态的路由必须用 POST |
+| `CS2MCP_TOKEN` | 游戏进程与 MCP server | *（未设置）* | 可选共享密钥，以 `X-CS2MCP-Token` 请求头发送；给游戏进程设置后，除 `/ping` 外所有路由都要求携带。此外无论是否设置，带 `Origin` 头或 `Host` 非回环地址的请求一律拒绝，改变状态的路由必须用 POST |
 | `CS2_PATH` | 构建期 | 自动探测 | 游戏安装目录 |
 
-## 在 Claude 中使用
+## 客户端配置
 
-**Claude Code**：仓库根目录的 [.mcp.json](.mcp.json) 已注册 `cs2` 服务器，在项目目录里打开 Claude Code 即可（首次会询问是否信任）。在其他目录手动注册：
-
-```powershell
-claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
-```
-
-**Claude Desktop**（`claude_desktop_config.json`）：
+服务器使用 stdio 传输，可用于任何支持 stdio 的 MCP 客户端。构建完成后，把它加入客户端的 MCP 配置。许多客户端使用如下格式：
 
 ```json
 {
@@ -89,11 +83,15 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 }
 ```
 
-启动游戏、读取存档，然后问 Claude："看看我的城市财政状况"、"在河边划一片住宅区"、"修一条路把工业区接上高速"。
+如果客户端的配置格式不同，将启动命令设为 `node`，参数设为 `mcp-server\dist\index.js` 的路径即可。
 
-## 工具总览（65 个）
+仓库根目录另有一份 [.mcp.json](.mcp.json)，其中已注册 `cs2` 服务器，供支持从该文件读取项目级配置的客户端使用。
 
-**状态与画面**
+启动游戏并读取存档后，可以提出这样的请求："看看我的城市财政状况"、"在河边划一片住宅区"、"修一条路把工业区接上高速"。
+
+## 工具总览（83 个）
+
+### 状态与画面
 
 | 工具 | 说明 |
 |---|---|
@@ -101,9 +99,9 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_game_state` | 模式、城市名、暂停/速度、游戏内日期时间 |
 | `cs2_city_overview` | 人口、幸福度、健康度、资金、XP、日期 |
 | `cs2_screenshot` | 当前画面 PNG（帧末采集，默认缩至 1280 宽） |
-| `cs2_get_camera` / `cs2_set_camera` | 相机读写（观察点/角度/距离），配合截图 = AI 自主取景 |
+| `cs2_get_camera` / `cs2_set_camera` | 相机读写（观察点/角度/距离），可配合 `cs2_screenshot` 取景 |
 
-**城市数据**
+### 城市数据
 
 | 工具 | 说明 |
 |---|---|
@@ -121,7 +119,7 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_road_graph` | 区域内路段及其路口、方向、流量与红绿灯（可选包含所有网络，含车站轨道） |
 | `cs2_inspect` | 单实体详情（住户/雇员/状态标志） |
 
-**建设**
+### 建设
 
 | 工具 | 说明 |
 |---|---|
@@ -157,7 +155,7 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 回归检查：在 `mcp-server` 目录执行 `npm test`；在仓库根目录执行
 `pwsh -File tests/bridge-regressions.ps1` 检查网格规划，无需启动游戏。
 
-**财政与政策**
+### 财政与政策
 
 | 工具 | 说明 |
 |---|---|
@@ -173,7 +171,7 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_tiles_info` | 地块持有/维护费信息 |
 | `cs2_list_map_tiles` / `cs2_buy_map_tiles` | 列出地块（归属、自然资源、剩余许可数）/ 通过游戏自身购买逻辑买地（价格、许可与资金由游戏校验） |
 
-**公共交通**
+### 公共交通
 
 | 工具 | 说明 |
 |---|---|
@@ -186,24 +184,25 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 | `cs2_line_policies` / `cs2_set_line_policy` | 线路政策（票价、车辆数等），按线路面板的方式设置 |
 | `cs2_line_vehicles` / `cs2_set_line_vehicles` | 线路可用车型及载客量，并像线路面板的车辆选择那样指定新车所用车型 |
 
-**时间与元操作**
+### 时间与元操作
 
 | 工具 | 说明 |
 |---|---|
 | `cs2_set_simulation` | 暂停/调速（0-8） |
 | `cs2_run_simulation` | 定时快进：跑 N 游戏小时后自动暂停（默认自动关闭里程碑等阻断式弹窗） |
+| `cs2_wait_simulation` | 等待模拟重新暂停（如定时快进结束），单次最长 55 秒现实时间（默认 50 秒），随后返回游戏状态与城市概况；遇到阻断式弹窗时提前返回 |
 | `cs2_popups` | 阻断式弹窗状态：待显示的里程碑/地标弹窗、强制暂停原因 |
 | `cs2_dismiss_popups` | 关闭里程碑/地标解锁弹窗（解除强制暂停） |
 | `cs2_set_popups` | 关闭游戏的阻断式弹窗选项，或让 Mod 自动关闭弹窗 |
-| `cs2_save_game` | 触发存档（建议 AI 大规模操作前调用） |
+| `cs2_save_game` | 触发存档（建议在大批量改动前调用） |
 
 ## 排障
 
-- **`cs2_ping` 连不上**：Mod 未加载。查 `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\CS2MCP.log`（正常应有 `bridge listening on ...`）；无此文件则查同目录 `Player.log`。
-- **409 no city loaded**：还在主菜单，先读档。
-- **模拟一直暂停 / `cs2_run_simulation` 没反应**：有里程碑或地标解锁弹窗打开，弹窗存在时游戏每帧强制速度为 0。`cs2_game_state` 会返回 `forcedPause: "popup"`；用 `cs2_dismiss_popups` 关闭，或用 `cs2_set_popups blocking=false` 关掉此类弹窗。
-- **锁定状态显示异常**：读档后先短暂解除暂停一次（相关接口在未跑过模拟时会返回 `stalenessWarning`）。
-- **端口冲突**：给游戏进程设 `CS2MCP_PORT`，并同步修改 `.env` 中的 `CS2_BRIDGE_URL`。
+- `cs2_ping` 连不上：Mod 未加载。查 `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\CS2MCP.log`（正常应有 `bridge listening on ...`）；无此文件则查 `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Player.log`。
+- 409 no city loaded：还在主菜单，先读档。
+- 模拟一直暂停 / `cs2_run_simulation` 没反应：有里程碑或地标解锁弹窗打开，弹窗存在时游戏每帧强制速度为 0。`cs2_game_state` 会返回 `forcedPause: "popup"`；用 `cs2_dismiss_popups` 关闭，或用 `cs2_set_popups blocking=false` 关掉此类弹窗。
+- 锁定状态显示异常：读档后先短暂解除暂停一次（相关接口在未跑过模拟时会返回 `stalenessWarning`）。
+- 端口冲突：给游戏进程设 `CS2MCP_PORT`，并同步修改 `.env` 中的 `CS2_BRIDGE_URL`。
 
 ## 已知限制 / 路线图
 
@@ -216,7 +215,7 @@ claude mcp add cs2 -- node <仓库路径>\mcp-server\dist\index.js
 
 - 本项目为非官方社区 Mod，与 Colossal Order / Paradox Interactive 无关。
 - `CS2MCP.Bridge/CreateDefinitions.cs` 移植自 [LineTool-CS2](https://github.com/algernon-A/LineTool-CS2)（Apache-2.0，© algernon），其中含有源自游戏反编译代码的部分，适用 Paradox 用户协议。
-- 感谢 CS2 modding 社区的先行者们：LineTool、InfoLoom、Traffic、unity-mcp 等项目的公开代码是本项目的重要参考。
+- 感谢 CS2 modding 社区。本项目参考了 LineTool、InfoLoom、Traffic、unity-mcp 等项目的公开代码。
 
 ## License
 

@@ -1,13 +1,13 @@
 # CS2MCP — An MCP Server for Cities: Skylines II
 
-**English** | [简体中文](README.CHS.md)
+English | [简体中文](README.CHS.md) | [正體中文](README.CHT.md) | [日本語](README.JPN.md)
 
-Give Claude (or any MCP client) **full control** over a running Cities: Skylines II game: read city data, drive the camera and take screenshots, build roads and buildings, paint zones, manage finances and policies, and control simulation time.
+CS2MCP is an MCP server and in-game mod that let MCP clients interact with a running Cities: Skylines II game. It provides tools for reading city data, controlling the camera, taking screenshots, building roads and buildings, zoning, managing finances and policies, and controlling simulation time.
 
 ## Architecture
 
 ```
-Claude Code / Claude Desktop (any MCP client)
+MCP client
       │  MCP (stdio)
       ▼
 cs2-mcp  (mcp-server/, Node.js process)
@@ -19,8 +19,8 @@ CS2MCP bridge mod  (CS2MCP.Bridge/, inside the game process)
 Cities: Skylines II
 ```
 
-- **In-game mod** (C#): runs a minimal HTTP server on a `TcpListener` bound to 127.0.0.1 inside the game process. Requests are queued by listener threads and executed on the simulation main thread by an ECS system registered at `SystemUpdatePhase.UIUpdate` (works while paused). Construction goes through a custom `ToolBaseSystem` using the game's native definition/validation/apply pipeline; demolition goes through the bulldozer pipeline — no entity mutations that bypass game validation.
-- **MCP server** (TypeScript): translates MCP tool calls into HTTP requests against the bridge mod, over stdio transport.
+- In-game mod (C#): runs a minimal HTTP server on a `TcpListener` bound to 127.0.0.1 inside the game process. Requests are queued by listener threads and executed on the simulation main thread by an ECS system registered at `SystemUpdatePhase.UIUpdate` (works while paused). Construction goes through a custom `ToolBaseSystem` using the game's native definition/validation/apply pipeline; demolition goes through the bulldozer pipeline — no entity mutations that bypass game validation.
+- MCP server (TypeScript): translates MCP tool calls into HTTP requests against the bridge mod, over stdio transport.
 
 ## Requirements
 
@@ -47,7 +47,7 @@ The mod deploys to `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skyline
 Building the mod references assemblies from the game folder. Resolution order (first match wins):
 
 1. Command line: `dotnet build -p:GamePath="X:\...\Cities Skylines II"`
-2. **`CS2_PATH`** environment variable
+2. `CS2_PATH` environment variable
 3. `CSII_INSTALLATIONPATH` environment variable (set by the official modding toolchain)
 4. Auto-probing of common Steam library locations (`C:\Program Files (x86)\Steam`, `Steam` / `SteamLibrary` on common drive letters)
 
@@ -65,18 +65,12 @@ The MCP server loads `mcp-server/.env` via [dotenv](https://github.com/motdotla/
 |---|---|---|---|
 | `CS2_BRIDGE_URL` | MCP server | `http://127.0.0.1:8642` | Address of the bridge mod |
 | `CS2MCP_PORT` | game process | `8642` | Bridge listen port (change both together) |
-| `CS2MCP_TOKEN` | game process **and** MCP server | *(unset)* | Optional shared secret sent as `X-CS2MCP-Token`; when set for the game, every route except `/ping` requires it. Independently, requests with an `Origin` header or a non-loopback `Host` are always rejected, and state-changing routes require POST |
+| `CS2MCP_TOKEN` | game process and MCP server | *(unset)* | Optional shared secret sent as `X-CS2MCP-Token`; when set for the game, every route except `/ping` requires it. Independently, requests with an `Origin` header or a non-loopback `Host` are always rejected, and state-changing routes require POST |
 | `CS2_PATH` | build time | auto-probed | Game install folder |
 
-## Using with Claude
+## Client Configuration
 
-**Claude Code**: [.mcp.json](.mcp.json) in the repository root registers the `cs2` server — just open Claude Code in the project directory (it asks for trust on first use). To register from another directory:
-
-```powershell
-claude mcp add cs2 -- node <repo-path>\mcp-server\dist\index.js
-```
-
-**Claude Desktop** (`claude_desktop_config.json`):
+The server uses the stdio transport and works with any MCP client that supports it. After building, add it to your client's MCP configuration. Many clients use this format:
 
 ```json
 {
@@ -89,11 +83,15 @@ claude mcp add cs2 -- node <repo-path>\mcp-server\dist\index.js
 }
 ```
 
-Start the game, load a save, then ask Claude: "How are my city's finances?", "Zone a residential area by the river", "Build a road connecting the industrial area to the highway".
+If your client uses a different configuration format, set the command to `node` and pass the path to `mcp-server\dist\index.js` as the argument.
 
-## Tool Reference (62 tools)
+The repository root also contains a [.mcp.json](.mcp.json) that registers the `cs2` server, for clients that read project-level configuration from that file.
 
-**State & view**
+With the game running and a save loaded, example requests include "How are my city's finances?", "Zone a residential area by the river" and "Build a road connecting the industrial area to the highway".
+
+## Tool Reference (83 tools)
+
+### State & view
 
 | Tool | Description |
 |---|---|
@@ -101,9 +99,9 @@ Start the game, load a save, then ask Claude: "How are my city's finances?", "Zo
 | `cs2_game_state` | Mode, city name, pause/speed, in-game date & time |
 | `cs2_city_overview` | Population, happiness, health, money, XP, date |
 | `cs2_screenshot` | Current view as PNG (end-of-frame capture, default 1280px wide) |
-| `cs2_get_camera` / `cs2_set_camera` | Camera read/write (pivot/angles/zoom) — combined with screenshots, the AI's own eyes |
+| `cs2_get_camera` / `cs2_set_camera` | Camera read/write (pivot/angles/zoom); use with `cs2_screenshot` to frame a view |
 
-**City data**
+### City data
 
 | Tool | Description |
 |---|---|
@@ -123,7 +121,7 @@ Start the game, load a save, then ask Claude: "How are my city's finances?", "Zo
 | `cs2_resources` | Natural resource grid (fertility, ore, oil, fish from the game's cell map; forest from tree wood) with totals and the richest clusters |
 | `cs2_inspect` | Single-entity detail (residents/employees/status flags) |
 
-**Construction**
+### Construction
 
 | Tool | Description |
 |---|---|
@@ -160,7 +158,7 @@ operation whose result is unknown is not retried automatically; inspect it befor
 Regression checks: `cd mcp-server && npm test`; from the repository root,
 `pwsh -File tests/bridge-regressions.ps1` checks grid planning without starting the game.
 
-**Finance & policy**
+### Finance & policy
 
 | Tool | Description |
 |---|---|
@@ -177,7 +175,7 @@ Regression checks: `cd mcp-server && npm test`; from the repository root,
 | `cs2_tiles_info` | Owned map tiles / upkeep info |
 | `cs2_list_map_tiles` / `cs2_buy_map_tiles` | List tiles (ownership, natural features, permits left) / buy tiles through the game's own purchase logic (price, permits and funds checked by the game) |
 
-**Public transport**
+### Public transport
 
 | Tool | Description |
 |---|---|
@@ -190,24 +188,25 @@ Regression checks: `cd mcp-server && npm test`; from the repository root,
 | `cs2_line_policies` / `cs2_set_line_policy` | A line's policies (ticket price, vehicle count...) and setting them like the line panel does |
 | `cs2_line_vehicles` / `cs2_set_line_vehicles` | Vehicle models a line can use, with capacity, and choosing the model new vehicles use, like the line panel's vehicle selection |
 
-**Time & meta**
+### Time & meta
 
 | Tool | Description |
 |---|---|
 | `cs2_set_simulation` | Pause / set speed (0-8) |
 | `cs2_run_simulation` | Timed run: simulate N in-game hours, then auto-pause (closes blocking milestone popups by default) |
+| `cs2_wait_simulation` | Wait until the simulation is paused again (e.g. a timed run finished), up to 55 real seconds per call (default 50), then return the game state and city overview; returns early if a blocking popup holds the game |
 | `cs2_popups` | Blocking popup status: pending milestone/signature dialogs, forced-pause reason |
 | `cs2_dismiss_popups` | Close open milestone/signature popups (releases the forced pause) |
 | `cs2_set_popups` | Turn the game's blocking popups off, or let the mod auto-close them |
-| `cs2_save_game` | Trigger a save (recommended before large AI operations) |
+| `cs2_save_game` | Trigger a save (recommended before large batches of changes) |
 
 ## Troubleshooting
 
-- **`cs2_ping` unreachable**: the mod is not loaded. Check `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\CS2MCP.log` (should contain `bridge listening on ...`); if the file is missing, check `Player.log` in the same folder.
-- **409 no city loaded**: still in the main menu — load a save first.
-- **Simulation stays paused / `cs2_run_simulation` does nothing**: a milestone or signature-building popup is open; while it is, the game forces speed 0 every frame. `cs2_game_state` reports `forcedPause: "popup"`; close it with `cs2_dismiss_popups`, or disable it with `cs2_set_popups blocking=false`.
-- **Lock states look wrong**: unpause briefly once after loading (lock-related endpoints return a `stalenessWarning` until the simulation has ticked).
-- **Port conflict**: set `CS2MCP_PORT` for the game process and update `CS2_BRIDGE_URL` in `.env` to match.
+- `cs2_ping` unreachable: the mod is not loaded. Check `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Logs\CS2MCP.log` (should contain `bridge listening on ...`); if the file is missing, check `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Player.log`.
+- 409 no city loaded: still in the main menu — load a save first.
+- Simulation stays paused / `cs2_run_simulation` does nothing: a milestone or signature-building popup is open; while it is, the game forces speed 0 every frame. `cs2_game_state` reports `forcedPause: "popup"`; close it with `cs2_dismiss_popups`, or disable it with `cs2_set_popups blocking=false`.
+- Lock states look wrong: unpause briefly once after loading (lock-related endpoints return a `stalenessWarning` until the simulation has ticked).
+- Port conflict: set `CS2MCP_PORT` for the game process and update `CS2_BRIDGE_URL` in `.env` to match.
 
 ## Known Limitations / Roadmap
 
@@ -220,7 +219,7 @@ Regression checks: `cd mcp-server && npm test`; from the repository root,
 
 - This is an unofficial community mod, not affiliated with Colossal Order or Paradox Interactive.
 - `CS2MCP.Bridge/CreateDefinitions.cs` is ported from [LineTool-CS2](https://github.com/algernon-A/LineTool-CS2) (Apache-2.0, © algernon) and contains portions derived from decompiled game code, subject to the Paradox Interactive User Agreement.
-- Thanks to the CS2 modding community — the public code of LineTool, InfoLoom, Traffic, unity-mcp and others made this project possible.
+- Thanks to the CS2 modding community. This project draws on the public code of LineTool, InfoLoom, Traffic, unity-mcp and others.
 
 ## License
 
