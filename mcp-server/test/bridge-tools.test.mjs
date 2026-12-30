@@ -8,7 +8,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 async function openBridge(t) {
   const requests = [];
   const server = http.createServer((request, response) => {
-    requests.push({ method: request.method, url: new URL(request.url, "http://localhost") });
+    const url = new URL(request.url, "http://localhost");
+    if (url.pathname !== "/zones") requests.push({ method: request.method, url }); // the look at the zone names before painting
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ zoned: true }));
   });
