@@ -11,6 +11,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { waitForSimulation } from "./simulation-wait.js";
+import { emptyZoneProblem, paintInstead, type ZoneInfo } from "./zones.js";
 
 const BRIDGE_URL = (process.env.CS2_BRIDGE_URL ?? "http://127.0.0.1:8642").replace(/\/+$/, "");
 const BRIDGE_TOKEN = process.env.CS2MCP_TOKEN?.trim() ?? "";
@@ -528,12 +529,35 @@ server.registerTool(
   },
 );
 
-registerJsonTool(
+async function zoneTypes(): Promise<ZoneInfo[]> {
+  const { zones } = (await bridgeJson("/zones")) as { zones?: ZoneInfo[] };
+  return zones ?? [];
+}
+
+async function checkZonesGrow(wanted: string[]): Promise<void> {
+  const painted = wanted.filter((name) => name.trim().toLowerCase() !== "none");
+  const problem = painted.length ? emptyZoneProblem(painted, await zoneTypes()) : undefined;
+  if (problem) throw new Error(problem);
+}
+
+server.registerTool(
   "cs2_list_zones",
-  "List zone types",
-  "All zone types (residential low/medium/high, commercial, industrial, office...) with their " +
-    "internal name, area type and locked state. Use the exact name with cs2_zone_area.",
-  "/zones",
+  {
+    title: "List zone types",
+    description:
+      "The zone types that grow buildings (residential low/medium/high, commercial, industrial, office...) with their " +
+      "internal name, area type and locked state. A first word such as EU or NA is the building style. Use the exact name with cs2_zone_area.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      const answer = (await bridgeJson("/zones")) as { zones?: ZoneInfo[] };
+      const all = answer.zones ?? [];
+      return jsonResult({ ...answer, zones: all.filter((zone) => !paintInstead(zone.name, all).length) });
+    } catch (err) {
+      return errorResult(err);
+    }
+  },
 );
 
 server.registerTool(
@@ -575,6 +599,7 @@ server.registerTool(
     if (radius !== undefined) params.set("radius", String(radius));
     if (force) params.set("force", "true");
     try {
+      await checkZonesGrow([zone]);
       return jsonResult(await bridgeJson(`/build/zone?${bridgeQueryString(params)}`));
     } catch (err) {
       return errorResult(err);
@@ -764,7 +789,13 @@ server.registerTool(
     if (zCoord !== undefined) params.set("z", String(zCoord));
     if (radius !== undefined) params.set("radius", String(radius));
     try {
-      return jsonResult(await bridgeJson(`/city/zoning?${bridgeQueryString(params)}`, 20_000));
+      const answer = (await bridgeJson(`/city/zoning?${bridgeQueryString(params)}`, 20_000)) as { byZone?: Record<string, unknown> };
+      const all = await zoneTypes();
+      const nothingGrows = Object.keys(answer.byZone ?? {}).flatMap((name) => {
+        const themed = paintInstead(name, all);
+        return themed.length ? [`${name}: repaint as ${themed.join(" or ")}`] : [];
+      });
+      return jsonResult(nothingGrows.length ? { ...answer, nothingEverGrowsOn: nothingGrows } : answer);
     } catch (err) {
       return errorResult(err);
     }
@@ -2088,6 +2119,7 @@ server.registerTool(
     if (a.dryRun) params.set("dryRun", "true");
     if (a.force) params.set("force", "true");
     try {
+      if (a.zone !== undefined) await checkZonesGrow(typeof a.zone === "string" ? [a.zone] : a.zone.map((rect) => rect.zone));
       return jsonResult(await bridgeJson(`/build/grid?${bridgeQueryString(params)}`, 30_000));
     } catch (err) {
       return errorResult(err);

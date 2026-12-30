@@ -73,6 +73,19 @@ namespace CS2MCP
 
             PrefabSystem prefabSystem = World.GetOrCreateSystemManaged<PrefabSystem>();
             var zones = new List<object>();
+            // A zone that no building belongs to can be painted, but stays empty.
+            var buildings = new Dictionary<Entity, int>();
+            using (EntityQuery query = EntityManager.CreateEntityQuery(
+                ComponentType.ReadOnly<PrefabData>(),
+                ComponentType.ReadOnly<SpawnableBuildingData>()))
+            using (NativeArray<SpawnableBuildingData> spawnables = query.ToComponentDataArray<SpawnableBuildingData>(Allocator.Temp))
+            {
+                foreach (SpawnableBuildingData spawnable in spawnables)
+                {
+                    buildings.TryGetValue(spawnable.m_ZonePrefab, out int count);
+                    buildings[spawnable.m_ZonePrefab] = count + 1;
+                }
+            }
             using (NativeArray<Entity> entities = ZonePrefabQuery.ToEntityArray(Allocator.Temp))
             {
                 foreach (Entity entity in entities)
@@ -89,6 +102,7 @@ namespace CS2MCP
                         areaType = zoneData.m_AreaType.ToString(),
                         office = zoneData.IsOffice(),
                         locked = IsLocked(entity),
+                        buildings = buildings.TryGetValue(entity, out int count) ? count : 0,
                     });
                 }
             }
